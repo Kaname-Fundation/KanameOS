@@ -44,6 +44,30 @@ const actionMap = {
   close: (win) => win.close()
 };
 
+/*
+ * How close to a screen edge a pointer must be to trigger a snap
+ */
+const SNAP_THRESHOLD = 24;
+
+/*
+ * Resolves which screen edge a pointer is resting on, if any
+ */
+const snapEdge = (rect, clientX, clientY) => {
+  const width = rect.width || (typeof rect.right === 'number' ? rect.right - rect.left : 0);
+  const top = rect.top || 0;
+  const left = rect.left || 0;
+
+  if (clientY <= top + SNAP_THRESHOLD) {
+    return 'top';
+  } else if (clientX <= left + SNAP_THRESHOLD) {
+    return 'left';
+  } else if (width && clientX >= left + width - SNAP_THRESHOLD) {
+    return 'right';
+  }
+
+  return null;
+};
+
 /**
  * Default Window Behavior
  *
@@ -147,6 +171,58 @@ export default class WindowBehavior {
   }
 
   /**
+   * Snaps a window to a screen edge when a move ends on one
+   *
+   * Top maximizes (which already has restore built in), left and right tile to
+   * half the desktop.
+   *
+   * ponytail: half-tiles keep no pre-snap geometry, so dragging one away just
+   * moves it. Store the previous position/dimension on the window if someone
+   * asks for Windows-style unsnap-restore.
+   *
+   * @param {Window} win Window reference
+   * @param {object} rect Desktop rect
+   * @param {number} clientX Pointer X at drop
+   * @param {number} clientY Pointer Y at drop
+   */
+  snap(win, rect, clientX, clientY) {
+    if (!this.core.has('osjs/desktop') || !win.attributes.moveable) {
+      return;
+    }
+
+    const edge = snapEdge(rect, clientX, clientY);
+
+    if (!edge) {
+      return;
+    }
+
+    if (edge === 'top') {
+      if (win.attributes.maximizable) {
+        win.maximize();
+      }
+
+      return;
+    }
+
+    if (!win.attributes.resizable) {
+      return;
+    }
+
+    const width = rect.width || (typeof rect.right === 'number' ? rect.right - rect.left : 0);
+    const height = rect.height || (typeof rect.bottom === 'number' ? rect.bottom - rect.top : 0);
+
+    if (!width || !height) {
+      return;
+    }
+
+    const half = Math.round(width / 2);
+    const left = rect.left || 0;
+
+    win.setDimension({width: half, height});
+    win.setPosition({top: rect.top || 0, left: edge === 'left' ? left : left + half});
+  }
+
+  /**
    * Handles Mouse Click Event
    * @param {Event} ev Browser Event
    * @param {Window} win Window reference
@@ -218,6 +294,8 @@ export default class WindowBehavior {
       : null;
 
     let actionCallback;
+    let lastX = clientX;
+    let lastY = clientY;
 
     const mousemove = (ev) => {
       if (!isPassive) {
@@ -231,6 +309,9 @@ export default class WindowBehavior {
       const transformedEvent = getEvent(ev);
       const posX = resize ? Math.max(rect.left, transformedEvent.clientX) : transformedEvent.clientX;
       const posY = resize ? Math.max(rect.top, transformedEvent.clientY) : transformedEvent.clientY;
+
+      lastX = transformedEvent.clientX;
+      lastY = transformedEvent.clientY;
       const diffX = posX - clientX;
       const diffY = posY - clientY;
 
@@ -299,6 +380,7 @@ export default class WindowBehavior {
       }
 
       if (this.lastAction === 'move') {
+        this.snap(win, rect, lastX, lastY);
         win.emit('moved', {...win.state.position}, win);
         win._setState('moving', false);
       } else if (this.lastAction === 'resize') {

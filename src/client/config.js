@@ -43,6 +43,15 @@ export default {
   standalone: false,
   languages,
 
+  // Overridable from kaname.config.json without a rebuild. Paths may point at
+  // anything the browser can fetch, including VFS-served files under /apps.
+  branding: {
+    name: "KanameOS™",
+    splashMessage: "Starting KanameOS™",
+    logo: defaultIcon,
+    wallpaper: defaultWallpaper,
+  },
+
   http: {
     ping: true,
     public: pathname,
@@ -204,6 +213,8 @@ export default {
         color: "#2c3e50",
         style: "cover",
       },
+      // ponytail: desktop wallpaper is set here, branding.wallpaper only covers
+      // the splash. Point both at the same value in config if you want one knob.
       iconview: {
         enabled: true,
         path: "home:/.desktop",

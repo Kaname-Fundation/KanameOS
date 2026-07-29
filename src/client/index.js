@@ -22,14 +22,23 @@
 // https://manual.os-js.org/resource/official/
 //
 
+import deepmerge from "deepmerge";
 import Core from "./core.js";
-import config from "./config.js";
+import defaultConfig from "./config.js";
 import { services } from "./services.js";
 import HoshinoServiceProvider from "./init/hoshino.js";
 // import HoshinoInit from "./init/hoshino.js";
 import Window from "./window.js";
 import Application from "./application.js";
 import "./index.scss";
+
+// Overrides delivered by /config.js, so an admin can change client settings by
+// editing kaname.config.json and reloading instead of rebuilding the bundle.
+// Arrays replace rather than concatenate, matching the server side.
+const merge = deepmerge.default || deepmerge;
+const config = merge(defaultConfig, window.KANAMEOS_CONFIG || {}, {
+  arrayMerge: (target, source) => source
+});
 
 const init = async () => {
   const KanameOS = new Core(config, {});

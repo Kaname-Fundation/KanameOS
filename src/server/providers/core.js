@@ -36,6 +36,9 @@ const proxy = require('express-http-proxy');
 const nocache = require('nocache');
 const {ServiceProvider} = require('../../common/service-provider.js');
 const {isAuthenticated, closeWatches} = require('../utils/core.js');
+const checkPrivilege = require('../utils/privilege.js');
+const {readConfigFile, writeConfigFile, mergeConfig, SETTABLE_KEYS} = require('../system-config.js');
+const defaultConfig = require('../config.js');
 
 /**
  * OS.js Core Service Provider
@@ -57,6 +60,7 @@ class CoreServiceProvider extends ServiceProvider {
     this.initService();
     this.initExtensions();
     this.initResourceRoutes();
+    this.initSystemRoutes();
     this.initSocketRoutes();
     this.initProxies();
   }
@@ -160,6 +164,18 @@ class CoreServiceProvider extends ServiceProvider {
     const {app, configuration} = this.core;
     const indexFile = path.join(configuration.public, configuration.index);
 
+    // Client-side overrides from the system configuration file, loaded by a
+    // <script> in the page head before the bundle runs.
+    //
+    // This deliberately serves an explicit `client` section rather than the
+    // server config with secrets filtered out: a filter fails open the day
+    // someone adds a new secret key, a whitelist fails closed.
+    app.get('/config.js', (req, res) => {
+      res.type('application/javascript')
+        .set('Cache-Control', 'no-store')
+        .send(`window.KANAMEOS_CONFIG=${JSON.stringify(configuration.client || {})};`);
+    });
+
     app.get('/', (req, res) => res.sendFile(indexFile));
     app.use('/', express.static(configuration.public));
 
@@ -174,6 +190,84 @@ class CoreServiceProvider extends ServiceProvider {
       }
 
       res.status(200).send('ok');
+    });
+  }
+
+  /**
+   * Initializes system configuration routes
+   *
+   * These let the setup wizard and the Settings app write kaname.config.json
+   * instead of an admin editing it on the host filesystem.
+   */
+  initSystemRoutes() {
+    const {app} = this.core;
+
+    app.get('/api/system/config', async (req, res) => {
+      if (!(await checkPrivilege(this.core, req, res))) {
+        return;
+      }
+
+      try {
+        res.json({
+          settable: SETTABLE_KEYS,
+          config: readConfigFile(defaultConfig)
+        });
+      } catch (e) {
+        res.status(500).json({error: e.message});
+      }
+    });
+
+    app.post('/api/system/config', async (req, res) => {
+      if (!(await checkPrivilege(this.core, req, res))) {
+        return;
+      }
+
+      const values = req.body;
+
+      if (!values || typeof values !== 'object' || Array.isArray(values)) {
+        return res.status(400).json({error: 'Expected a configuration object'});
+      }
+
+      try {
+        const config = await writeConfigFile(defaultConfig, values);
+
+        // The `client` section is read per request by /config.js, so applying
+        // it in memory makes it live on the next page load with no restart.
+        //
+        // Server keys are deliberately NOT hot-applied: express middleware, the
+        // session store and the bound port cannot be swapped on a running
+        // server, and applying half of a config is worse than applying none.
+        if (values.client) {
+          this.core.configuration.client = mergeConfig(
+            this.core.configuration.client || {},
+            values.client
+          );
+        }
+
+        const restartRequired = Object.keys(values).some(key => key !== 'client');
+
+        res.json({success: true, config, restartRequired});
+      } catch (e) {
+        // assertSettable rejections are the caller's fault, not the server's
+        res.status(400).json({error: e.message});
+      }
+    });
+
+    // Only needed for server-side keys, which cannot be hot-applied.
+    //
+    // This exits the process and relies on a supervisor to bring it back:
+    // docker-compose sets "restart: unless-stopped", systemd and pm2 behave the
+    // same way. Running bare `npm run serve` has no supervisor, so the caller
+    // must be prepared for the server to simply stay down.
+    app.post('/api/system/restart', async (req, res) => {
+      if (!(await checkPrivilege(this.core, req, res))) {
+        return;
+      }
+
+      res.json({success: true});
+
+      this.core.logger.warn('Restart requested through /api/system/restart');
+      setTimeout(() => this.core.destroy(() => process.exit(0)), 250);
     });
   }
 

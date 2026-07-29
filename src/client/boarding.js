@@ -3,6 +3,18 @@ import { EventEmitter } from "../event/emitter";
 
 const DEFAULT_REPO = "https://raw.githubusercontent.com/Kaname-Fundation/KanameStore/refs/heads/live/repository.json";
 
+const FIELD_STYLE = {
+  width: '100%',
+  boxSizing: 'border-box',
+  padding: '10px',
+  borderRadius: '4px',
+  border: '1px solid #555',
+  backgroundColor: '#333',
+  color: 'white'
+};
+
+const LABEL_STYLE = { display: 'block', marginBottom: '5px' };
+
 export default class Boarding extends EventEmitter {
   constructor(core) {
     super("Boarding");
@@ -116,22 +128,42 @@ export default class Boarding extends EventEmitter {
               // Form Section
               h("h3", { style: { borderBottom: '1px solid #eba4c2', paddingBottom: '5px', marginTop: 0 } }, "Create Admin Account"),
               h("div", { class: "osjs-login-field", style: { marginBottom: '15px' } }, [
-                h("label", { style: { display: 'block', marginBottom: '5px' } }, "Username"),
+                h("label", { style: LABEL_STYLE }, "Username"),
                 h("input", {
                   name: "username",
                   placeholder: "admin",
                   required: true,
-                  style: { width: '100%', boxSizing: 'border-box', padding: '10px', borderRadius: '4px', border: '1px solid #555', backgroundColor: '#333', color: 'white' }
+                  style: FIELD_STYLE
                 })
               ]),
               h("div", { class: "osjs-login-field", style: { marginBottom: '15px' } }, [
-                h("label", { style: { display: 'block', marginBottom: '5px' } }, "Password"),
+                h("label", { style: LABEL_STYLE }, "Password"),
                 h("input", {
                   name: "password",
                   type: "password",
                   required: true,
-                  style: { width: '100%', boxSizing: 'border-box', padding: '10px', borderRadius: '4px', border: '1px solid #555', backgroundColor: '#333', color: 'white' }
+                  style: FIELD_STYLE
                 })
+              ]),
+
+              h("h3", { style: { borderBottom: '1px solid #eba4c2', paddingBottom: '5px', marginTop: '25px' } }, "System Identity"),
+              h("div", { class: "osjs-login-field", style: { marginBottom: '15px' } }, [
+                h("label", { style: LABEL_STYLE }, "System name"),
+                h("input", {
+                  name: "systemName",
+                  placeholder: state.defaultName,
+                  style: FIELD_STYLE
+                })
+              ]),
+              h("div", { class: "osjs-login-field", style: { marginBottom: '15px' } }, [
+                h("label", { style: LABEL_STYLE }, "Language"),
+                h("select", {
+                  name: "language",
+                  style: FIELD_STYLE
+                }, state.languages.map(([value, label]) => h("option", {
+                  value,
+                  selected: value === state.defaultLanguage
+                }, label)))
               ]),
 
               h("button", {
@@ -159,12 +191,18 @@ export default class Boarding extends EventEmitter {
         ]
       );
 
+    const languages = this.core.config("languages", {});
+    const branding = this.core.config("branding", {});
+
     app(
       {
         loading: false,
         status: "",
         progress: 0,
-        error: null
+        error: null,
+        defaultName: branding.name || "KanameOS™",
+        defaultLanguage: this.core.config("locale.language", "en_EN"),
+        languages: Object.entries(languages)
       },
       {
         setLoading: (loading) => ({ loading }),
@@ -180,6 +218,12 @@ export default class Boarding extends EventEmitter {
           const values = Object.fromEntries(formData);
           const packagesToInstall = ["kaname-full"];
 
+          // Only the credentials go to the auth endpoints, the rest is config
+          const credentials = {
+            username: values.username,
+            password: values.password
+          };
+
           try {
             // 1. Register Admin
             actions.setStatus("Registering admin account...");
@@ -187,7 +231,7 @@ export default class Boarding extends EventEmitter {
 
             const regRes = await this.core.request('/register', {
               method: 'POST',
-              body: JSON.stringify(values),
+              body: JSON.stringify(credentials),
               headers: { 'Content-Type': 'application/json' }
             });
             const regResult = await regRes.json();
@@ -198,12 +242,39 @@ export default class Boarding extends EventEmitter {
             actions.setProgress(20);
             const loginRes = await this.core.request('/login', {
               method: 'POST',
-              body: JSON.stringify(values),
+              body: JSON.stringify(credentials),
               headers: { 'Content-Type': 'application/json' }
             });
             const loginResult = await loginRes.json();
             if (!loginResult || loginResult.error) throw new Error("Automatic login failed");
 
+            // 2.5 Write the system configuration, now that we have an admin session
+            actions.setStatus("Writing system configuration...");
+            actions.setProgress(25);
+
+            const systemName = (values.systemName || "").trim();
+            const config = {client: {}};
+
+            if (systemName) {
+              config.client.branding = {
+                name: systemName,
+                splashMessage: `Starting ${systemName}`
+              };
+            }
+
+            if (values.language) {
+              config.client.locale = {language: values.language};
+            }
+
+            if (Object.keys(config.client).length > 0) {
+              const cfgRes = await this.core.request('/api/system/config', {
+                method: 'POST',
+                body: JSON.stringify(config),
+                headers: { 'Content-Type': 'application/json' }
+              });
+              const cfgResult = await cfgRes.json();
+              if (cfgResult.error) throw new Error(cfgResult.error);
+            }
 
             // 3. Fetch Repository Information
             actions.setStatus("Fetching package repository...");
@@ -303,27 +374,27 @@ export default class Boarding extends EventEmitter {
               actions.setProgress(30 + Math.floor((current / total) * 60));
             }
 
-            // 5. Setup Whitelist (Wait, package install should put it in metadata? 
-            // The Trusted Autostart logic reads metadata. But we should ensure default whitelist exists)
+            // 5. Autostart whitelist, stored server side against the user's
+            // account. localStorage was per-browser, so the desktop failed to
+            // start on any other machine or after clearing site data.
             actions.setStatus("Finalizing configuration...");
             try {
-              const whitelist = ["osjs-desktop", "osjs-panels", "osjs-notifications"];
-              // Use settings service if available? No, core not booted fully. Use localStorage directly or osjs/settings adapter?
-              // The user session is active now.
-              // But osjs/settings service isn't loaded generally until core boot.
-              // We'll write to localStorage for the 'osjs/settings' key as a robust fallback/init
-              const uniqueId = "osjs"; // Default namespace
-              const settingsKey = `${uniqueId}__settings__osjs/packages`;
-
-              const settingsStr = localStorage.getItem(settingsKey) || '{}';
-              const settings = JSON.parse(settingsStr);
-              settings.autostart = whitelist;
-              localStorage.setItem(settingsKey, JSON.stringify(settings));
-
+              await this.core.request('/settings', {
+                method: 'POST',
+                body: JSON.stringify({
+                  'osjs/packages': {
+                    autostart: ["osjs-desktop", "osjs-panels", "osjs-notifications"]
+                  }
+                }),
+                headers: { 'Content-Type': 'application/json' }
+              });
             } catch (e) {
               console.warn("Failed to set initial whitelist", e);
             }
 
+            // The wizard only writes client-side keys, which the server applies
+            // in memory straight away. A reload is enough - no restart, so this
+            // works the same whether or not anything is supervising the process.
             actions.setStatus("Done! Reloading...");
             actions.setProgress(100);
             setTimeout(() => window.location.reload(), 1500);

@@ -63,15 +63,30 @@ export default class Splash {
    * Initializes splash
    */
   init() {
+    const branding = this.core.config("branding", {});
+    const message = branding.splashMessage || `Starting ${branding.name || ""}`;
+
+    if (branding.wallpaper) {
+      this.$loading.style.setProperty(
+        "--kaname-splash-wallpaper",
+        `url("${branding.wallpaper}")`
+      );
+    }
+
+    // textContent rather than interpolation: the branding strings come from a
+    // config file, and a config file should not be able to inject markup.
     this.$loading.innerHTML = `
       <div class="osjs-boot-splash-content">
-        <div class="osjs-boot-splash-branding">Starting KanameOS™</div>
+        <div class="osjs-boot-splash-branding"></div>
         <div class="osjs-boot-splash-message">Initializing...</div>
         <div class="osjs-boot-splash-progress">
           <div class="osjs-boot-splash-bar" style="width: 0%"></div>
         </div>
       </div>
     `;
+
+    this.$loading.querySelector(".osjs-boot-splash-branding")
+      .textContent = message;
   }
 
   /**

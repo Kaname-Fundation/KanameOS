@@ -58,6 +58,12 @@ module.exports = {
     "AuthServiceProvider",
     "SettingsServiceProvider",
   ],
+
+  // Deep-merged over the compiled client defaults in src/client/config.js and
+  // served verbatim at /config.js. Never put secrets in here - every browser
+  // gets the whole section.
+  client: {},
+
   mime: {
     filenames: {
       Makefile: "text/x-makefile",

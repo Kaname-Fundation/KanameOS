@@ -35,8 +35,42 @@ const AdmZip = require('adm-zip');
 const { formidable } = require('formidable');
 const { ServiceProvider } = require('../../common/service-provider.js');
 const Packages = require('../packages');
-const { closeWatches } = require('../utils/core');
+const { closeWatches, isAuthenticated } = require('../utils/core');
+const { sanitize } = require('../utils/vfs');
 const checkPrivilege = require('../utils/privilege');
+
+/**
+ * Resolves a name inside a root directory, throwing if it escapes it
+ */
+const contain = (root, name) => {
+  const target = path.resolve(root, name);
+  const rel = path.relative(root, target);
+
+  if (rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw new Error('Invalid path');
+  }
+
+  return target;
+};
+
+/**
+ * Resolves a VFS path to a real path contained within its mountpoint
+ */
+const resolveVfs = (vfsRoot, vfsPath, username) => {
+  const match = String(vfsPath).match(/^(home|tmp):\//);
+
+  if (!match) {
+    throw new Error('Unsupported VFS mountpoint');
+  }
+
+  const base = match[1] === 'home'
+    ? path.resolve(vfsRoot, 'users', username)
+    : path.resolve(vfsRoot, 'tmp');
+
+  const rest = sanitize(vfsPath).split(':')[1].replace(/^\/+/, '');
+
+  return contain(base, rest);
+};
 
 /**
  * OS.js Package Service Provider
@@ -86,13 +120,13 @@ class PackageServiceProvider extends ServiceProvider {
       const metadata = await fs.readJson(metadataPath);
       const packageName = metadata.name;
 
-      if (!packageName) {
+      if (!packageName || !/^[\w.-]+$/.test(packageName)) {
         await fs.remove(tempExtractPath);
-        throw new Error("Invalid package: missing name in metadata");
+        throw new Error("Invalid package: missing or unsafe name in metadata");
       }
 
       // Check if package exists and remove it first (clean update)
-      const finalPath = path.join(extractPath, packageName);
+      const finalPath = contain(extractPath, packageName);
       if (await fs.pathExists(finalPath)) {
         await fs.remove(finalPath);
         try {
@@ -126,25 +160,7 @@ class PackageServiceProvider extends ServiceProvider {
    */
   async inspectPackage(vfsPath, username) {
     const core = this.core;
-    let realPath;
-
-    if (vfsPath.startsWith("home:/")) {
-      realPath = path.resolve(
-        core.configuration.vfs.root,
-        "users",
-        username,
-        vfsPath.replace("home:/", "")
-      );
-
-    } else if (vfsPath.startsWith("tmp:/")) {
-      realPath = path.resolve(
-        core.configuration.vfs.root,
-        "tmp",
-        vfsPath.replace("tmp:/", "")
-      );
-    } else {
-      throw new Error("Unsupported VFS mountpoint");
-    }
+    const realPath = resolveVfs(core.configuration.vfs.root, vfsPath, username);
 
     if (!(await fs.pathExists(realPath))) {
       throw new Error("File not found");
@@ -253,7 +269,7 @@ class PackageServiceProvider extends ServiceProvider {
       res.json(metadata);
     });
 
-    app.post('/packages/inspect', async (req, res) => {
+    app.post('/packages/inspect', isAuthenticated(), async (req, res) => {
       const { vfsPath } = req.body;
       if (!vfsPath) return res.status(400).json({ error: "Missing vfsPath" });
 
@@ -277,13 +293,10 @@ class PackageServiceProvider extends ServiceProvider {
         const core = this.core;
         let realPath;
 
-        if (vfsPath.startsWith("home:/")) {
-          realPath = path.resolve(core.configuration.vfs.root, "users", username, vfsPath.replace("home:/", ""));
-
-        } else if (vfsPath.startsWith("tmp:/")) {
-          realPath = path.resolve(core.configuration.vfs.root, "tmp", vfsPath.replace("tmp:/", ""));
-        } else {
-          return res.status(400).json({ error: "Unsupported VFS mountpoint" });
+        try {
+          realPath = resolveVfs(core.configuration.vfs.root, vfsPath, username);
+        } catch (e) {
+          return res.status(400).json({ error: e.message });
         }
 
         if (!(await fs.pathExists(realPath))) {
@@ -396,3 +409,5 @@ class PackageServiceProvider extends ServiceProvider {
 }
 
 module.exports = PackageServiceProvider;
+module.exports.contain = contain;
+module.exports.resolveVfs = resolveVfs;

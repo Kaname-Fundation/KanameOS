@@ -1,0 +1,107 @@
+{
+  "_readme": [
+    "Copy this to <vfs>/kaname.config.json (default: ./vfs/kaname.config.json)",
+    "or point KANAMEOS_CONFIG at it, then restart the server.",
+    "",
+    "Everything here is deep-merged over the built-in defaults, so you only",
+    "write the keys you want to change. Arrays REPLACE the default array",
+    "rather than appending to it.",
+    "",
+    "Server defaults: src/server/config.js",
+    "Client defaults: src/client/config.js  (the 'client' section below)",
+    "",
+    "Precedence: built-in defaults -> this file -> env vars -> CLI arguments.",
+    "Keys starting with _ are ignored, they are just notes.",
+    "",
+    "WARNING: the 'client' section is served to every browser at /config.js.",
+    "Never put secrets in it."
+  ],
+
+  "_comment_server": "--- server side ---",
+
+  "port": 8000,
+  "bind": "127.0.0.1",
+
+  "_comment_services": "Omit a provider here to boot without it",
+  "enabledServices": [
+    "CoreServiceProvider",
+    "PackageServiceProvider",
+    "VFSServiceProvider",
+    "AuthServiceProvider",
+    "SettingsServiceProvider"
+  ],
+
+  "auth": {
+    "denyUsers": [],
+    "requiredGroups": []
+  },
+
+  "_comment_mountpoints": "Replaces the default list entirely. {username} is expanded per user.",
+  "vfs": {
+    "mountpoints": [
+      {
+        "name": "os",
+        "attributes": {
+          "root": "{vfs}",
+          "groups": ["admin"]
+        }
+      },
+      {
+        "name": "home",
+        "attributes": {
+          "root": "{vfs}/users/{username}"
+        }
+      },
+      {
+        "name": "tmp",
+        "attributes": {
+          "root": "{vfs}/tmp"
+        }
+      },
+      {
+        "name": "shared",
+        "attributes": {
+          "root": "{vfs}/shared"
+        }
+      }
+    ]
+  },
+
+  "express": {
+    "maxFileSize": 209715200
+  },
+
+  "_comment_client": "--- client side, served at /config.js ---",
+
+  "client": {
+    "branding": {
+      "name": "Acme OS",
+      "splashMessage": "Starting Acme OS",
+      "logo": "/apps/StandardTheme/logo.png",
+      "wallpaper": "/apps/StandardTheme/wallpaper.jpg"
+    },
+
+    "locale": {
+      "language": "en_EN"
+    },
+
+    "desktop": {
+      "settings": {
+        "background": {
+          "src": "/apps/StandardTheme/wallpaper.jpg",
+          "color": "#2c3e50",
+          "style": "cover"
+        },
+        "keybindings": {
+          "open-application-menu": "shift+alt+a",
+          "close-window": "shift+alt+w"
+        }
+      }
+    },
+
+    "packages": {
+      "_comment": "Hide packages from the launcher without uninstalling them",
+      "hidden": []
+    }
+  }
+}

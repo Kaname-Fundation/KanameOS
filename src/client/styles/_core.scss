@@ -77,7 +77,9 @@
   width: 100%;
   height: 100%;
   z-index: 9999999999;
-  background-image: url('./styles/wallpaper.svg'), linear-gradient(to right, #1a1a1a, #2c3e50);
+  // The custom property lets branding.wallpaper override the image without
+  // losing the gradient layer underneath it
+  background-image: var(--kaname-splash-wallpaper, url('./styles/wallpaper.svg')), linear-gradient(to right, #1a1a1a, #2c3e50);
   background-size: contain, cover;
   background-position: center, center;
   background-repeat: no-repeat, no-repeat;

@@ -19,6 +19,8 @@
   <title>
     <%= htmlWebpackPlugin.options.title %>
   </title>
+  <!-- Runtime overrides from the system config file. Must load before the bundle. -->
+  <script src="config.js"></script>
 </head>
 
 <body></body>

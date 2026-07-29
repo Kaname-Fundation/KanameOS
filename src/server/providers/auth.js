@@ -1,4 +1,15 @@
 /*
+ * KanameOS™ - Web Based Operating System
+ *
+ * Copyright (c) 2026 Abdul Vaiz Vahry Iskandar <cyberaioff@gmail.com>
+ * All rights reserved.
+ *
+ * ---------------------------------------------------------
+ * Based on OS.js - JavaScript Cloud/Web Desktop Platform
+ * Copyright (c) Anders Evenrud <andersevenrud@gmail.com>
+ * ---------------------------------------------------------
+ */
+/*
  * OS.js - JavaScript Cloud/Web Desktop Platform
  *
  * Copyright (c) Anders Evenrud <andersevenrud@gmail.com>
@@ -41,7 +52,6 @@ class AuthServiceProvider extends ServiceProvider {
 
   constructor(core, options) {
     super(core, options);
-    console.log('AuthServiceProvider options:', options);
     this.auth = new Auth(core, options);
   }
 

@@ -3,8 +3,38 @@ const fs = require('fs-extra');
 const path = require('path');
 const crypto = require('crypto');
 
-const hashPassword = (password, salt) => {
-  return crypto.pbkdf2Sync(password, salt, 1000, 64, 'sha512').toString('hex');
+// OWASP-recommended minimum for PBKDF2-HMAC-SHA512.
+// Users hashed with fewer iterations are re-hashed on their next successful login.
+const ITERATIONS = 210000;
+const LEGACY_ITERATIONS = 1000;
+
+// Usernames become directory names under vfs/users, so keep them path-safe.
+const VALID_USERNAME = /^[\w.-]+$/;
+
+// ponytail: pbkdf2Sync blocks the event loop ~150ms per login; switch to
+// promisified crypto.pbkdf2 if concurrent logins ever matter.
+const hashPassword = (password, salt, iterations = ITERATIONS) => {
+  return crypto.pbkdf2Sync(password, salt, iterations, 64, 'sha512').toString('hex');
+};
+
+const hashEquals = (a, b) => {
+  const bufA = Buffer.from(a, 'hex');
+  const bufB = Buffer.from(b, 'hex');
+  return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
+};
+
+const createUserRecord = (db, {username, password, name, groups}) => {
+  const salt = crypto.randomBytes(16).toString('hex');
+
+  return {
+    id: db.length > 0 ? Math.max(...db.map(u => u.id)) + 1 : 1,
+    username,
+    name: name || username,
+    groups: groups || [],
+    salt,
+    iterations: ITERATIONS,
+    hash: hashPassword(password, salt)
+  };
 };
 
 module.exports = (core, options) => {
@@ -28,11 +58,8 @@ module.exports = (core, options) => {
 
   return {
     init: async () => {
-      console.log('Initializing Arima Auth Adapter...');
-      console.log('DB File:', DB_FILE);
       try {
         await loadDb();
-        console.log('Arima Auth Adapter initialized.');
       } catch (e) {
         console.error('Error initializing Arima Auth Adapter:', e);
       }
@@ -52,21 +79,20 @@ module.exports = (core, options) => {
         throw new Error('Missing username or password');
       }
 
+      if (!VALID_USERNAME.test(username)) {
+        throw new Error('Username may only contain letters, numbers, dot, dash and underscore');
+      }
+
       const db = await loadDb();
       if (db.find(u => u.username === username)) {
         throw new Error('User already exists');
       }
 
-      const salt = crypto.randomBytes(16).toString('hex');
-      const hash = hashPassword(password, salt);
-      const newUser = {
-        id: db.length + 1,
+      const newUser = createUserRecord(db, {
         username,
-        name: username,
-        groups: db.length === 0 ? ['admin'] : [],
-        salt,
-        hash
-      };
+        password,
+        groups: db.length === 0 ? ['admin'] : []
+      });
 
       db.push(newUser);
       await saveDb(db);
@@ -84,21 +110,30 @@ module.exports = (core, options) => {
       const db = await loadDb();
       const user = db.find(u => u.username === username);
 
-      if (!user) {
+      if (!user || !password) {
         return false;
       }
 
-      const hash = hashPassword(password, user.salt);
-      if (hash === user.hash) {
-        return {
-          id: user.id,
-          username: user.username,
-          name: user.name,
-          groups: user.groups
-        };
+      const iterations = user.iterations || LEGACY_ITERATIONS;
+      const hash = hashPassword(password, user.salt, iterations);
+
+      if (!hashEquals(hash, user.hash)) {
+        return false;
       }
 
-      return false;
+      // Transparently upgrade legacy hashes now that we have the plaintext
+      if (iterations < ITERATIONS) {
+        user.iterations = ITERATIONS;
+        user.hash = hashPassword(password, user.salt);
+        await saveDb(db);
+      }
+
+      return {
+        id: user.id,
+        username: user.username,
+        name: user.name,
+        groups: user.groups
+      };
     },
 
     verifyGroup: async (username, group) => {
@@ -118,23 +153,20 @@ module.exports = (core, options) => {
     },
 
     createUser: async (user) => {
+      if (!user.username || !user.password) {
+        throw new Error('Missing username or password');
+      }
+
+      if (!VALID_USERNAME.test(user.username)) {
+        throw new Error('Username may only contain letters, numbers, dot, dash and underscore');
+      }
+
       const db = await loadDb();
       if (db.find(u => u.username === user.username)) {
         throw new Error('User already exists');
       }
 
-      const salt = crypto.randomBytes(16).toString('hex');
-      const hash = hashPassword(user.password, salt);
-      const newUser = {
-        id: db.length > 0 ? Math.max(...db.map(u => u.id)) + 1 : 1,
-        username: user.username,
-        name: user.name || user.username,
-        groups: user.groups || [],
-        salt,
-        hash
-      };
-
-      db.push(newUser);
+      db.push(createUserRecord(db, user));
       await saveDb(db);
       return true;
     },

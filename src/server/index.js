@@ -22,13 +22,16 @@
 //
 
 const Core = require("./core.js");
-const config = require("./config.js");
+const defaultConfig = require("./config.js");
 const services = require("./services.js");
 const HoshinoInit = require("./init/hoshino.js");
 const fs = require("fs-extra");
 const path = require("path");
+const {loadSystemConfig} = require("./system-config.js");
 
 console.log("[KanameOS™] Booting...");
+
+const config = loadSystemConfig(defaultConfig);
 // Ensure metadata.json exists in the persistent VFS (important for Docker volumes)
 const ensureMetadata = () => {
   try {
