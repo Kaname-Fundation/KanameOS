@@ -7,3 +7,5 @@ node_modules
 /session-store.db
 dist
 vfs/*
+.agents/*
+.claude/*
